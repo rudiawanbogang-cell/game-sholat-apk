@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Game Sholat - Lokasi Masjid & Jadwal Sholat</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    body {
+      background: #060d14;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 14px;
+      gap: 12px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 14px;
+    }
+    .total-pts { color: #34d399; font-size: 18px; }
+    .ref-box {
+      margin-top: 10px;
+      background: #0b1628;
+      border: 1px solid #1e3a5f;
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.45;
+    }
+    .ref-box strong { color: #38bdf8; }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .stat-box {
+      background: #111c33;
+      border: 1px solid #1e3a5f;
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .stat-label { font-size: 11px; color: #94a3b8; }
+    .stat-val { font-size: 14px; font-weight: 800; color: #38bdf8; margin-top: 2px; line-height: 1.3; }
+    .jadwal-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      flex: 1;
+      min-width: 64px;
+      background: #1e293b;
+      border-radius: 8px;
+      padding: 6px 8px;
+      text-align: center;
+      font-size: 11px;
+    }
+    .chip strong { display: block; font-size: 13px; color: #facc15; margin-top: 2px; }
+    .chip.active { border: 1px solid #10b981; background: #064e3b; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="top-bar">
+      <span>🕌 Game Sholat Real-Life</span>
+      <span class="total-pts">Poin: <span id="totalScore">0</span></span>
+    </div>
+
+    <div class="ref-box" id="areaRefBox">
+      <strong>Referensi Posisi:</strong> Menjalankan auto-kalibrasi saat aplikasi dibuka...
+    </div>
+
+    <div class="grid-2">
+      <div class="stat-box">
+        <div class="stat-label">JADWAL TERDEKAT</div>
+        <div class="stat-val" id="nearestPrayer">-</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">MASJID TERDEKAT</div>
+        <div class="stat-val" id="nearestMosque">-</div>
+      </div>
+    </div>
+
+    <div class="jadwal-row" id="prayerChips"></div>
+  </div>
+
+  <script>
+    const PRAYERS = [
+      { key: 'Fajr', label: 'Subuh' },
+      { key: 'Dhuhr', label: 'Dzuhur' },
+      { key: 'Asr', label: 'Ashar' },
+      { key: 'Maghrib', label: 'Maghrib' },
+      { key: 'Isha', label: 'Isya' }
+    ];
+
+    const OVERPASS_ENDPOINTS = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter'
+    ];
+
+    const REGIONAL_REFERENCE_MOSQUES = [
+      {
+        matchRegex: /kelun|jenggolo|kartoharjo|madiun/i,
+        items: [
+          { id: 'reg_m1', name: 'Masjid Nur Al-Imamiyah', address: 'Jl. Jenggolo Puro, Kelun, Kartoharjo, Madiun', lat: -7.6032, lon: 111.5478 },
+          { id: 'reg_m2', name: 'Masjid Hijratul Huda', address: 'Kelun, Kec. Kartoharjo, Kota Madiun', lat: -7.6041, lon: 111.5465 },
+          { id: 'reg_m3', name: 'Masjid Baitul Mutaqin', address: 'Jl. Sendang, Kel. Kartoharjo, Kota Madiun', lat: -7.6065, lon: 111.5430 }
+        ]
+      },
+      {
+        matchRegex: /kanigoro|kauman|kepanjenkidul|blitar/i,
+        items: [
+          { id: 'reg_b1', name: 'Masjid Al-fattah Ngadirenggo', address: 'Kauman, Kec. Kepanjenkidul, Kota Blitar', lat: -8.0968, lon: 112.1608 },
+          { id: 'reg_b2', name: 'Masjid Sabilu taubah', address: 'Kec. Kepanjenkidul, Kota Blitar', lat: -8.0959, lon: 112.1608 },
+          { id: 'reg_b3', name: 'Masjid Nurulhuda', address: 'Kauman, Kec. Kepanjenkidul, Kota Blitar', lat: -8.0958, lon: 112.1607 }
+        ]
+      }
+    ];
+
+    const MAX_MOSQUE_DISTANCE_M = 20;
+    const SAME_RADIUS_DRIFT_M = 20;
+    const REQUIRED_STAY_SECONDS = 300;
+    const LATE_TOLERANCE_MIN = 30;
+    const PTS_ON_TIME = 27;
+    const PTS_LATE = 1;
+
+    const totalScoreEl = document.getElementById('totalScore');
+    const areaRefBox = document.getElementById('areaRefBox');
+    const nearestPrayerEl = document.getElementById('nearestPrayer');
+    const nearestMosqueEl = document.getElementById('nearestMosque');
+    const prayerChipsEl = document.getElementById('prayerChips');
+
+    let totalScore = 0;
+    let userPos = null;
+    let referencePos = null;
+    let bestAccuracy = Infinity;
+    let lastMosqueFetchPos = null;
+    let lastAreaFetchPos = null;
+    let areaLabel = '';
+    let timingsMinutes = null;
+    let closestPrayerInfo = null;
+    let mosques = [];
+    let claimedKeys = new Set();
+    let autoCalibratedPrayers = new Set();
+    let watchId = null;
+
+    let stayAnchorPos = null;
+    let stayMosqueId = null;
+    let staySeconds = 0;
+    let lastStayTick = Date.now();
+
+    function haversineMeters(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = d => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a = Math.sin(dLat / 2) ** 2 +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function parseHHMMToMinutes(str) {
+      const match = String(str || '').match(/(\d{1,2}):(\d{2})/);
+      if (!match) return null;
+      return Number(match[1]) * 60 + Number(match[2]);
+    }
+
+    function formatMinutesToHHMM(min) {
+      const norm = ((min % 1440) + 1440) % 1440;
+      const h = String(Math.floor(norm / 60)).padStart(2, '0');
+      const m = String(norm % 60).padStart(2, '0');
+      return `${h}:${m}`;
+    }
+
+    function getActiveReferencePos() {
+      return referencePos || userPos;
+    }
+
+    function renderAreaReference() {
+      const refPos = getActiveReferencePos();
+      if (!refPos) return;
+      const coordText = `${refPos.lat.toFixed(5)}, ${refPos.lon.toFixed(5)}`;
+      const locPart = areaLabel ? `<strong>${areaLabel}</strong> • ` : '';
+      areaRefBox.innerHTML = `<strong>Referensi Posisi:</strong> ${locPart}Koordinat <code>${coordText}</code>`;
+    }
+
+    async function fetchAreaReference(lat, lon) {
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&zoom=16`;
+        const res = await fetch(url, { headers: { 'Accept-Language': 'id' } });
+        if (!res.ok) return;
+        const data = await res.json();
+        const addr = data?.address || {};
+        const parts = [
+          addr.road,
+          addr.village || addr.suburb || addr.hamlet,
+          addr.city_district || addr.district || addr.county,
+          addr.city || addr.town
+        ].filter(Boolean);
+        areaLabel = parts.slice(0, 3).join(', ') || (data?.display_name || '').split(',').slice(0, 2).join(',');
+        referencePos = { lat, lon };
+        lastAreaFetchPos = { lat, lon };
+        renderAreaReference();
+        if (mosques.length === 0) {
+          applyRegionalReferenceMosques(lat, lon, areaLabel);
+        }
+      } catch (_) {
+        referencePos = referencePos || { lat, lon };
+        renderAreaReference();
+      }
+    }
+
+    function checkPrayerScheduleAutoCalibration() {
+      if (!timingsMinutes) return;
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const todayStr = now.toISOString().slice(0, 10);
+
+      for (const p of PRAYERS) {
+        const pMin = timingsMinutes[p.key];
+        if (typeof pMin !== 'number') continue;
+        const minutesAfterPrayer = ((nowMin - pMin) + 1440) % 1440;
+        const calKey = `${todayStr}_${p.key}`;
+
+        if (minutesAfterPrayer <= 2 && !autoCalibratedPrayers.has(calKey)) {
+          autoCalibratedPrayers.add(calKey);
+          runAutoCalibration();
+          break;
+        }
+      }
+    }
+
+    function evaluateNearestPrayer() {
+      if (!timingsMinutes) return;
+      const now = new Date();
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+
+      let bestPassed = null;
+      let bestAny = null;
+
+      for (const p of PRAYERS) {
+        const pMin = timingsMinutes[p.key];
+        if (typeof pMin !== 'number') continue;
+
+        const minutesAfterPrayer = ((nowMin - pMin) + 1440) % 1440;
+        const absDiff = Math.min(minutesAfterPrayer, 1440 - minutesAfterPrayer);
+
+        if (!bestAny || absDiff < bestAny.diffMin) {
+          bestAny = { ...p, prayerMin: pMin, diffMin: absDiff, minutesAfterPrayer };
+        }
+
+        if (minutesAfterPrayer <= 240) {
+          if (!bestPassed || minutesAfterPrayer < bestPassed.minutesAfterPrayer) {
+            bestPassed = { ...p, prayerMin: pMin, diffMin: minutesAfterPrayer, minutesAfterPrayer };
+          }
+        }
+      }
+
+      closestPrayerInfo = bestPassed || bestAny;
+      if (closestPrayerInfo) {
+        nearestPrayerEl.textContent = `${closestPrayerInfo.label} (${closestPrayerInfo.diffMin}m)`;
+      }
+
+      prayerChipsEl.innerHTML = PRAYERS.map(p => {
+        const mVal = timingsMinutes[p.key];
+        const isActive = closestPrayerInfo && closestPrayerInfo.key === p.key;
+        return `
+          <div class="chip ${isActive ? 'active' : ''}">
+            <span>${p.label}</span>
+            <strong>${typeof mVal === 'number' ? formatMinutesToHHMM(mVal) : '--:--'}</strong>
+          </div>
+        `;
+      }).join('');
+
+      checkPrayerScheduleAutoCalibration();
+    }
+
+    async function fetchPrayerTimes(lat, lon) {
+      try {
+        const now = new Date();
+        const dd = String(now.getDate()).padStart(2, '0');
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const yyyy = now.getFullYear();
+        const url = `https://api.aladhan.com/v1/timings/${dd}-${mm}-${yyyy}?latitude=${lat}&longitude=${lon}&method=20`;
+        const res = await fetch(url);
+        const json = await res.json();
+        const t = json?.data?.timings || {};
+
+        timingsMinutes = {};
+        for (const p of PRAYERS) {
+          timingsMinutes[p.key] = parseHHMMToMinutes(t[p.key]);
+        }
+        evaluateNearestPrayer();
+      } catch (_) {}
+    }
+
+    async function queryOverpass(query) {
+      for (const endpoint of OVERPASS_ENDPOINTS) {
+        try {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 9000);
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            body: query,
+            signal: controller.signal
+          });
+          clearTimeout(timeout);
+          if (res.ok) {
+            return await res.json();
+          }
+        } catch (_) {}
+      }
+      throw new Error('Semua endpoint Overpass gagal merespons');
+    }
+
+    function applyRegionalReferenceMosques(refLat, refLon, labelText) {
+      const matched = REGIONAL_REFERENCE_MOSQUES.find(r => r.matchRegex.test(labelText || ''));
+      if (matched) {
+        mosques = matched.items.map(item => ({ ...item, dist: 0 }));
+      } else {
+        mosques = [
+          {
+            id: 'ref_local_1',
+            name: 'Masjid / Musala Sekitar Referensi',
+            address: labelText || `${refLat.toFixed(5)}, ${refLon.toFixed(5)}`,
+            lat: refLat,
+            lon: refLon,
+            dist: 0
+          }
+        ];
+      }
+      recalculateMosqueDistances();
+    }
+
+    async function fetchMosquesByReference(refLat, refLon, labelText, radiusMeters = 3000) {
+      referencePos = { lat: refLat, lon: refLon };
+      renderAreaReference();
+
+      try {
+        const query = `
+          [out:json][timeout:14];
+          (
+            nwr["amenity"="place_of_worship"](around:${radiusMeters},${refLat},${refLon});
+            nwr["building"="mosque"](around:${radiusMeters},${refLat},${refLon});
+            nwr["name"~"masjid|musala|mushola",i](around:${radiusMeters},${refLat},${refLon});
+          );
+          out center 35;
+        `;
+        const data = await queryOverpass(query);
+        const elements = data?.elements || [];
+
+        const parsed = elements.map((el, i) => {
+          const mLat = el.lat ?? el.center?.lat;
+          const mLon = el.lon ?? el.center?.lon;
+          if (typeof mLat !== 'number' || typeof mLon !== 'number') return null;
+          const tags = el.tags || {};
+          const rawName = tags.name || (tags.amenity === 'place_of_worship' ? 'Tempat Ibadah Sekitar' : 'Masjid / Musala');
+          return {
+            id: 'osm_' + (el.id || i),
+            name: rawName,
+            address: tags['addr:street'] || labelText || 'Area Referensi',
+            lat: mLat,
+            lon: mLon,
+            dist: 0
+          };
+        }).filter(Boolean);
+
+        lastMosqueFetchPos = { lat: refLat, lon: refLon };
+        if (parsed.length > 0) {
+          mosques = parsed;
+          recalculateMosqueDistances();
+        } else {
+          applyRegionalReferenceMosques(refLat, refLon, labelText);
+        }
+      } catch (_) {
+        applyRegionalReferenceMosques(refLat, refLon, labelText);
+      }
+    }
+
+    function recalculateMosqueDistances() {
+      const refPos = getActiveReferencePos();
+      if (!refPos || mosques.length === 0) return;
+      mosques.forEach(m => {
+        m.dist = haversineMeters(refPos.lat, refPos.lon, m.lat, m.lon);
+      });
+      mosques.sort((a, b) => a.dist - b.dist);
+      renderMosques();
+    }
+
+    function effectiveDistance(distMeters, accuracyMeters) {
+      const accMargin = isFinite(accuracyMeters) ? Math.min(accuracyMeters * 0.25, 15) : 0;
+      return Math.max(0, distMeters - accMargin);
+    }
+
+    function calculateSholatPoints(diffMin, distMeters, accuracyMeters = Infinity) {
+      const effDist = effectiveDistance(distMeters, accuracyMeters);
+      if (effDist > MAX_MOSQUE_DISTANCE_M) return 0;
+      if (diffMin <= LATE_TOLERANCE_MIN) return PTS_ON_TIME;
+      return PTS_LATE;
+    }
+
+    function autoRecordPoints() {
+      if (!closestPrayerInfo || mosques.length === 0) return false;
+
+      const nearestM = mosques[0];
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const claimId = `${todayStr}_${closestPrayerInfo.key}`;
+
+      if (claimedKeys.has(claimId)) return false;
+
+      const pts = calculateSholatPoints(closestPrayerInfo.diffMin, nearestM.dist, bestAccuracy);
+      if (pts <= 0) return false;
+
+      claimedKeys.add(claimId);
+      totalScore += pts;
+      totalScoreEl.textContent = String(totalScore);
+      return true;
+    }
+
+    function renderMosques() {
+      const nearest = mosques[0];
+      nearestMosqueEl.textContent = nearest
+        ? `${nearest.name} (${Math.round(nearest.dist)} m)`
+        : (areaLabel ? `Sekitar ${areaLabel}` : '-');
+    }
+
+    function acceptLocationSample(lat, lon, accuracy) {
+      const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
+
+      if (userPos && bestAccuracy <= 35 && acc > bestAccuracy * 2.5) {
+        return;
+      }
+
+      if (!userPos || acc <= bestAccuracy || acc <= 25) {
+        userPos = { lat, lon };
+        if (!referencePos) referencePos = { lat, lon };
+        bestAccuracy = Math.min(bestAccuracy, acc);
+        renderAreaReference();
+        recalculateMosqueDistances();
+      }
+    }
+
+    function runAutoCalibration() {
+      if (!navigator.geolocation) return;
+
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+
+      bestAccuracy = Infinity;
+
+      watchId = navigator.geolocation.watchPosition(
+        async (pos) => {
+          const { latitude, longitude, accuracy } = pos.coords;
+          acceptLocationSample(latitude, longitude, accuracy);
+
+          const activeRef = getActiveReferencePos();
+          if (!activeRef) return;
+
+          if (!timingsMinutes) {
+            await fetchPrayerTimes(activeRef.lat, activeRef.lon);
+          }
+
+          const movedForArea = !lastAreaFetchPos ||
+            haversineMeters(lastAreaFetchPos.lat, lastAreaFetchPos.lon, activeRef.lat, activeRef.lon) > 150;
+          if (movedForArea) {
+            await fetchAreaReference(activeRef.lat, activeRef.lon);
+          }
+
+          const movedForMosque = !lastMosqueFetchPos ||
+            haversineMeters(lastMosqueFetchPos.lat, lastMosqueFetchPos.lon, activeRef.lat, activeRef.lon) > 250;
+
+          if (movedForMosque || mosques.length === 0) {
+            await fetchMosquesByReference(activeRef.lat, activeRef.lon, areaLabel, 3000);
+          }
+        },
+        () => {
+          areaRefBox.innerHTML = `<strong>Referensi Posisi:</strong> Menunggu izin lokasi perangkat...`;
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
+      );
+    }
+
+    setInterval(() => {
+      const now = Date.now();
+      const dt = Math.min(2, (now - lastStayTick) / 1000);
+      lastStayTick = now;
+
+      const refPos = getActiveReferencePos();
+      const nearest = mosques[0];
+      const inMosqueRange = Boolean(refPos && nearest && effectiveDistance(nearest.dist, bestAccuracy) <= MAX_MOSQUE_DISTANCE_M);
+
+      if (!inMosqueRange) {
+        stayAnchorPos = null;
+        stayMosqueId = null;
+        staySeconds = 0;
+        return;
+      }
+
+      if (!stayAnchorPos || stayMosqueId !== nearest.id) {
+        stayAnchorPos = { lat: refPos.lat, lon: refPos.lon };
+        stayMosqueId = nearest.id;
+        staySeconds = 0;
+      } else {
+        const driftFromAnchor = haversineMeters(stayAnchorPos.lat, stayAnchorPos.lon, refPos.lat, refPos.lon);
+        if (driftFromAnchor > SAME_RADIUS_DRIFT_M) {
+          stayAnchorPos = { lat: refPos.lat, lon: refPos.lon };
+          staySeconds = 0;
+        } else {
+          staySeconds += dt;
+        }
+      }
+
+      if (staySeconds > REQUIRED_STAY_SECONDS) {
+        staySeconds = 0;
+        stayAnchorPos = { lat: refPos.lat, lon: refPos.lon };
+        autoRecordPoints();
+      }
+    }, 500);
+
+    setInterval(evaluateNearestPrayer, 15000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        runAutoCalibration();
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', () => {
+      runAutoCalibration();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "appId": "com.gamesholat.app",
+  "appName": "Game Sholat",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}
